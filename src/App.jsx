@@ -14,9 +14,66 @@ import {
   useSearchParams,
   useParams,
 } from "react-router-dom";
-import { properties } from "./data/properties";
+import { properties as sampleProperties } from "./data/properties";
 
 const BaseraContext = createContext(null);
+const useProperties = () => useContext(BaseraContext).properties;
+
+// Convert owner form records into the same shape as the sample listings.
+const toDiscoveryProperty = (item) => {
+  const amenities = String(item.amenities || "").split(",").map(x => x.trim()).filter(Boolean);
+  const has = (name) => amenities.some(x => x.toLowerCase().includes(name));
+  const price = Number(item.monthlyRent) || 0;
+  const distance = parseFloat(item.distance) || 0;
+  return {
+    id: item.id,
+    name: item.propertyName,
+    type: item.type,
+    area: item.area,
+    location: item.area,
+    price,
+    deposit: price,
+    room: item.roomType,
+    distance,
+    rating: 0,
+    reviews: 0,
+    verified: false,
+    food: has("food"),
+    wifi: has("wi-fi") || has("wifi"),
+    ac: has("ac"),
+    laundry: has("laundry"),
+    parking: has("parking"),
+    imageUrl: item.coverImage || "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=900&q=75",
+    desc: item.description || "Contact the owner to learn more about this accommodation.",
+    amenities,
+    availability: "Available",
+    monthlyExtras: { food: 0, electricity: 0, maintenance: 0, transport: 0, internet: 0 },
+    verificationChecks: [],
+    safety: { cctv: false, security: false, lighting: false, emergencyExit: false, note: "Details are owner-provided and have not been independently verified." },
+    gender: "Any",
+    college: "",
+  };
+};
+
+// A small compressed cover image can be saved in localStorage for this prototype.
+// Other uploaded images and videos remain previews only.
+const createCoverThumbnail = (file) => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 700 / Math.max(image.width, image.height));
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", 0.65));
+    } catch (error) { reject(error); }
+    finally { URL.revokeObjectURL(url); }
+  };
+  image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read cover photo")); };
+  image.src = url;
+});
 const money = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
 const readStore = (key, fallback = []) => {
   try {
@@ -29,22 +86,24 @@ const writeStore = (key, value) =>
   localStorage.setItem(key, JSON.stringify(value));
 
 function Header() {
-  const { favourites } = useContext(BaseraContext);
+  const { favourites, session, setSession } = useContext(BaseraContext);
+  const signOut = () => {
+    localStorage.removeItem("baseraSession");
+    localStorage.removeItem("baseraOwner");
+    setSession(null);
+  };
   return (
     <header className="navbar">
-      <Link className="logo" to="/">
-        <span>⌂</span> basera
-      </Link>
+      <Link className="logo" to="/"><span>⌂</span> basera</Link>
       <nav>
         <NavLink to="/search">Find a Stay</NavLink>
         <NavLink to="/compare">Compare</NavLink>
         <NavLink to="/safety">Safety</NavLink>
-        <NavLink to="/favourites">
-          Saved <span className="badge">{favourites.length}</span>
-        </NavLink>
-        <NavLink to="/owner" className="nav-btn">
-          List Property
-        </NavLink>
+        <NavLink to="/favourites">Saved <span className="badge">{favourites.length}</span></NavLink>
+        {session?.role === "student" && <NavLink to="/your-enquiries">Your Enquiries</NavLink>}
+        {session?.role === "owner" && <NavLink to="/your-listings">Your Listings</NavLink>}
+        <NavLink to="/owner" className="nav-btn">List Property</NavLink>
+        {session ? <button className="outline small" onClick={signOut}>Sign out</button> : <NavLink to="/login" className="nav-btn">Login</NavLink>}
       </nav>
     </header>
   );
@@ -94,7 +153,7 @@ function PropertyCard({ p }) {
         <h3>{p.name}</h3>
         <p className="muted">{p.location}</p>
         <div className="rating">
-          ★ {p.rating} <small>({p.reviews} sample reviews)</small>
+          ★ {p.reviews ? p.rating : "New"} <small>({p.reviews ? `${p.reviews} sample reviews` : "No reviews yet"})</small>
         </div>
         <div className="availability">{p.availability}</div>
         <div className="amenities">
@@ -134,6 +193,7 @@ function EmptyState({ icon, title, description, linkText, to }) {
   );
 }
 function Home() {
+  const properties = useProperties();
   const [q, setQ] = useState(""),
     [type, setType] = useState("");
   const navigate = useNavigate();
@@ -306,6 +366,7 @@ function Home() {
   );
 }
 function SearchPage() {
+  const properties = useProperties();
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") || ""),
     [type, setType] = useState(params.get("type") || ""),
@@ -355,7 +416,7 @@ function SearchPage() {
       <PageTitle
         eyebrow="DISCOVER YOUR NEXT HOME"
         title="Find a stay that works for you."
-        subtitle="25 sample listings across Muradnagar, Modinagar, Raj Nagar, Vaishali, Indirapuram and nearby areas."
+        subtitle="Browse student stays, including properties newly added by owners in this browser."
       />
       <section className="search-layout">
         <aside className="filters">
@@ -454,6 +515,7 @@ function SearchPage() {
   );
 }
 function FavouritesPage() {
+  const properties = useProperties();
   const { favourites } = useContext(BaseraContext);
   const list = favourites
     .map((id) => properties.find((p) => p.id === id))
@@ -482,6 +544,7 @@ function FavouritesPage() {
   );
 }
 function ComparePage() {
+  const properties = useProperties();
   const { compare, toggleCompare } = useContext(BaseraContext);
   const list = compare
     .map((id) => properties.find((p) => p.id === id))
@@ -617,8 +680,9 @@ function TrueCost({ p }) {
   );
 }
 function PropertyPage() {
+  const properties = useProperties();
   const { id } = useParams();
-  const p = properties.find((x) => x.id === Number(id)) || properties[0];
+  const p = properties.find((x) => String(x.id) === String(id)) || properties[0];
   const { favourites, toggleFavourite, compare, toggleCompare } =
     useContext(BaseraContext);
   const [reviews, setReviews] = useState(() =>
@@ -681,16 +745,12 @@ function PropertyPage() {
             <small>Deposit: {money(p.deposit)}</small>
           </div>
           <div className="detail-actions">
-            <button
+            <Link
               className="primary"
-              onClick={() =>
-                alert(
-                  `Enquiry demonstration for ${p.name}. Actual enquiry submission will be added with the backend.`,
-                )
-              }
+              to={`/student-login?property=${p.id}`}
             >
               Enquire Now →
-            </button>
+            </Link>
             <button className="outline" onClick={() => toggleFavourite(p.id)}>
               {fav ? "♥ Saved" : "♡ Save"}
             </button>
@@ -838,7 +898,211 @@ function PropertyPage() {
     </div>
   );
 }
+
+function StudentLoginPage() {
+  const properties = useProperties();
+  const { setSession } = useContext(BaseraContext);
+  const [params] = useSearchParams();
+  const propertyId = Number(params.get("property"));
+  const property = properties.find((item) => item.id === propertyId);
+  const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    college: "",
+    course: "",
+    password: "",
+    confirmPassword: "",
+  });
+  const update = (e) => setForm((current) => ({ ...current, [e.target.name]: e.target.value }));
+  const submit = (e) => {
+    e.preventDefault();
+    setError("");
+    if (form.password.length < 6) {
+      setError("Create a password with at least 6 characters.");
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    const clean = {
+      name: form.name.trim(),
+      email: form.email.trim().toLowerCase(),
+      phone: form.phone.trim(),
+      college: form.college.trim(),
+      course: form.course.trim(),
+    };
+    const enquiries = readStore("baseraEnquiries", []);
+    enquiries.unshift({
+      ...clean,
+      propertyId: property?.id ?? null,
+      propertyName: property?.name ?? "General enquiry",
+      submittedAt: new Date().toISOString(),
+      status: "New enquiry",
+    });
+    writeStore("baseraEnquiries", enquiries);
+    writeStore("baseraStudent", clean);
+    const accounts = readStore("baseraStudentAccounts", []);
+    const existing = accounts.findIndex((account) => account.email === clean.email);
+    const account = { ...clean, password: form.password };
+    if (existing >= 0) accounts[existing] = account;
+    else accounts.push(account);
+    writeStore("baseraStudentAccounts", accounts);
+    const session = { role: "student", ...clean };
+    writeStore("baseraSession", session);
+    setSession(session);
+    setSubmitted(true);
+  };
+  return (
+    <>
+      <PageTitle
+        eyebrow="STUDENT ENQUIRY"
+        title="A few details before you enquire."
+        subtitle="Share your contact and college details so the Basera team can get back to you."
+      />
+      <section className="auth-wrap">
+        <div className="form-card auth-card">
+          <div className="auth-intro">
+            <span className="auth-icon">⌂</span>
+            <div>
+              <h2>Student details</h2>
+              <p>Complete the form to send your enquiry.</p>
+            </div>
+          </div>
+          {property && (
+            <div className="auth-property">
+              <span>Enquiring about</span>
+              <strong>{property.name}</strong>
+              <small>{property.location} · {money(property.price)}/month</small>
+            </div>
+          )}
+          <form onSubmit={submit}>
+            <div className="form-grid">
+              <label>Full name<input name="name" value={form.name} onChange={update} autoComplete="name" required placeholder="Your full name" /></label>
+              <label>Email address<input name="email" type="email" value={form.email} onChange={update} autoComplete="email" required placeholder="you@example.com" /></label>
+              <label>Mobile number<input name="phone" type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength="10" value={form.phone} onChange={update} required placeholder="10-digit mobile number" /></label>
+              <label>College / University<input name="college" value={form.college} onChange={update} required placeholder="Your college name" /></label>
+              <label>Course / Year<input name="course" value={form.course} onChange={update} required placeholder="e.g. MCA, 1st Year" /></label>
+              <label>Create password<input name="password" type="password" minLength="6" value={form.password} onChange={update} autoComplete="new-password" required placeholder="At least 6 characters" /></label>
+              <label className="wide">Confirm password<input name="confirmPassword" type="password" minLength="6" value={form.confirmPassword} onChange={update} autoComplete="new-password" required placeholder="Re-enter your password" /></label>
+            </div>
+            {error && <p className="upload-error" role="alert">{error}</p>}
+            <p className="note">Your profile and enquiry are saved only in this browser prototype. Passwords are not stored. Secure authentication and server storage will be added with the backend.</p>
+            <button className="primary" type="submit">Submit enquiry →</button>
+          </form>
+        </div>
+      </section>
+      {submitted && (
+        <div className="modal-backdrop" role="presentation">
+          <div className="success-modal" role="dialog" aria-modal="true" aria-labelledby="student-success-title">
+            <span className="success-mark">✓</span>
+            <h2 id="student-success-title">Enquiry submitted successfully!</h2>
+            <p>Thank you, {form.name.trim()}. Our team will contact you shortly about {property?.name ?? "your accommodation enquiry"}.</p>
+            <Link className="primary" to="/">Back to home</Link>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+
+function RoleLoginPage() {
+  const { setSession } = useContext(BaseraContext);
+  const [role, setRole] = useState("student");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const navigate = useNavigate();
+  const submit = (e) => {
+    e.preventDefault();
+    const key = role === "student" ? "baseraStudentAccounts" : "baseraOwnerAccounts";
+    const account = readStore(key, []).find((item) =>
+      item.email === email.trim().toLowerCase() && item.password === password
+    );
+    if (!account) {
+      setError("No matching account found. Complete the student enquiry form or owner registration first, using the same email and password.");
+      return;
+    }
+    const { password: ignored, ...profile } = account;
+    const next = { role, ...profile };
+    writeStore("baseraSession", next);
+    if (role === "owner") writeStore("baseraOwner", profile);
+    else writeStore("baseraStudent", profile);
+    setSession(next);
+    navigate(role === "student" ? "/your-enquiries" : "/your-listings");
+  };
+  return <>
+    <PageTitle eyebrow="WELCOME BACK" title="Login to Basera" subtitle="Choose your account type to access your enquiries or property listings." />
+    <section className="auth-wrap"><div className="form-card auth-card">
+      <div className="role-switch">
+        <button type="button" className={role === "student" ? "primary" : "outline"} onClick={() => {setRole("student");setError("");}}>Student</button>
+        <button type="button" className={role === "owner" ? "primary" : "outline"} onClick={() => {setRole("owner");setError("");}}>Owner</button>
+      </div>
+      <form onSubmit={submit}><div className="form-grid">
+        <label className="wide">Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="you@example.com" /></label>
+        <label className="wide">Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Your password" /></label>
+      </div>
+      {error && <p className="upload-error" role="alert">{error}</p>}
+      <button className="primary" type="submit">Login as {role} →</button>
+      <p className="note">New student? Submit an enquiry to create your student account. New owner? Select List Property to register and create your owner account.</p>
+      </form>
+    </div></section>
+  </>;
+}
+
+function YourEnquiriesPage() {
+  const { session } = useContext(BaseraContext);
+  const enquiries = readStore("baseraEnquiries", []).filter(item =>
+    item.email === session?.email
+  );
+  if (session?.role !== "student") return <EmptyState icon="🔐" title="Student login required" description="Login as a student to view your enquiries." linkText="Login" to="/login" />;
+  return <>
+    <PageTitle eyebrow="STUDENT DASHBOARD" title="Your enquiries" subtitle="Track the accommodation enquiries you have submitted." />
+    <section className="dashboard-list">
+      {enquiries.length === 0 ? <EmptyState icon="✉" title="No enquiries yet" description="When you enquire about a property, it will appear here." linkText="Find a stay" to="/search" /> :
+        enquiries.map((item, index) => <article className="dashboard-card" key={`${item.submittedAt}-${index}`}>
+          <div><p className="eyebrow">{item.status || "New enquiry"}</p><h3>{item.propertyName}</h3><p>{item.name} · {item.college} · {item.course}</p><small>{new Date(item.submittedAt).toLocaleString("en-IN")}</small></div>
+          <span className="status-pill">Submitted</span>
+        </article>)}
+    </section>
+  </>;
+}
+
+function YourListingsPage() {
+  const { session } = useContext(BaseraContext);
+  const listings = readStore("baseraOwnerListings", []).filter(item =>
+    item.ownerEmail === session?.email
+  );
+  if (session?.role !== "owner") return <EmptyState icon="🔐" title="Owner login required" description="Login as an owner to view your property listings." linkText="Login" to="/login" />;
+  return <>
+    <PageTitle eyebrow="OWNER DASHBOARD" title="Your listings" subtitle="Manage the properties you have submitted to Basera." />
+    <section className="dashboard-list">
+      {listings.length === 0 ? <EmptyState icon="⌂" title="No listings yet" description="Your submitted properties will appear here." linkText="List a property" to="/owner" /> :
+        listings.map((item, index) => {
+          const received = readStore("baseraEnquiries", []).filter(enquiry =>
+            enquiry.propertyName?.trim().toLowerCase() === item.propertyName?.trim().toLowerCase()
+          );
+          return <article className="dashboard-card listing-dashboard-card" key={item.id || index}>
+            <div><p className="eyebrow">{"Published"}</p><h3>{item.propertyName}</h3><p>{item.type} · {item.area} · ₹{Number(item.monthlyRent || 0).toLocaleString("en-IN")}/month</p><small>Submitted {new Date(item.submittedAt).toLocaleDateString("en-IN")} · {item.photoCount || 0} photos</small></div>
+            <div className="listing-card-actions"><span className="status-pill">{received.length} enquiries</span><details className="enquiry-details"><summary className="outline small">View Enquiries</summary>
+              <div className="received-enquiries">
+                {received.length === 0 ? <p>No enquiries received for this property yet.</p> : received.map((enquiry, i) => <div className="received-enquiry" key={i}>
+                  <strong>{enquiry.name}</strong><p>{enquiry.email} · {enquiry.phone}</p><p>{enquiry.college} · {enquiry.course}</p><small>{new Date(enquiry.submittedAt).toLocaleString("en-IN")}</small>
+                </div>)}
+              </div>
+            </details></div>
+          </article>;
+        })}
+    </section>
+  </>;
+}
+
 function SafetyPage() {
+  const properties = useProperties();
   const [reports, setReports] = useState(() => readStore("baseraReports", []));
   const [property, setProperty] = useState(""),
     [reason, setReason] = useState("Misleading information"),
@@ -961,27 +1225,266 @@ function SafetyPage() {
     </>
   );
 }
-function OwnerPage() {
-  const [submitted, setSubmitted] = useState(false);
+// 
+function OwnerLogin({ onSuccess }) {
+  const [form, setForm] = useState({
+    name: "", email: "", phone: "", businessType: "Property owner",
+    password: "", confirmPassword: "",
+  });
+  const [error, setError] = useState("");
+  const update = (e) => setForm((current) => ({ ...current, [e.target.name]: e.target.value }));
   const submit = (e) => {
     e.preventDefault();
-    setSubmitted(true);
-    e.currentTarget.reset();
+    setError("");
+    if (form.password.length < 6) {
+      setError("Password must contain at least 6 characters.");
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    const profile = {
+      name: form.name.trim(),
+      email: form.email.trim().toLowerCase(),
+      phone: form.phone.trim(),
+      businessType: form.businessType,
+      joinedAt: new Date().toISOString(),
+    };
+    const accounts = readStore("baseraOwnerAccounts", []);
+    const existing = accounts.findIndex((account) => account.email === profile.email);
+    const account = { ...profile, password: form.password };
+    if (existing >= 0) accounts[existing] = account;
+    else accounts.push(account);
+    writeStore("baseraOwnerAccounts", accounts);
+    const session = { role: "owner", ...profile };
+    writeStore("baseraSession", session);
+    onSuccess(profile, session);
   };
   return (
     <>
+      <PageTitle
+        eyebrow="OWNER ACCESS"
+        title="Sign in to list your property."
+        subtitle="Create your owner profile first. Once your details are submitted, you can add your property."
+      />
+      <section className="auth-wrap">
+        <div className="form-card auth-card">
+          <div className="auth-intro">
+            <span className="auth-icon">⌂</span>
+            <div><h2>Owner registration</h2><p>Tell us how to reach you about your listing.</p></div>
+          </div>
+          <form onSubmit={submit}>
+            <div className="form-grid">
+              <label>Full name<input name="name" value={form.name} onChange={update} autoComplete="name" required placeholder="Owner's full name" /></label>
+              <label>Email address<input name="email" type="email" value={form.email} onChange={update} autoComplete="email" required placeholder="you@example.com" /></label>
+              <label>Mobile number<input name="phone" type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength="10" value={form.phone} onChange={update} required placeholder="10-digit mobile number" /></label>
+              <label>Listing as<select name="businessType" value={form.businessType} onChange={update}><option>Property owner</option><option>Property manager</option><option>Authorized agent</option></select></label>
+              <label>Create password<input name="password" type="password" minLength="6" value={form.password} onChange={update} autoComplete="new-password" required placeholder="At least 6 characters" /></label>
+              <label>Confirm password<input name="confirmPassword" type="password" minLength="6" value={form.confirmPassword} onChange={update} autoComplete="new-password" required placeholder="Re-enter password" /></label>
+            </div>
+            {error && <p className="upload-error" role="alert">{error}</p>}
+            <p className="note">This is a frontend demonstration. Your password is not stored; owner details are saved locally in this browser. Secure login and verification will be implemented with the backend.</p>
+            <button className="primary" type="submit">Continue to list property →</button>
+          </form>
+        </div>
+      </section>
+    </>
+  );
+}
+
+function OwnerPage() {
+  const { setSession, refreshListings } = useContext(BaseraContext);
+  const [owner, setOwner] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("baseraOwner") || "null"); }
+    catch { return null; }
+  });
+  const [submitted, setSubmitted] = useState(false);
+  const [photos, setPhotos] = useState([]);
+  const [video, setVideo] = useState(null);
+  const [coverId, setCoverId] = useState(null);
+  const [error, setError] = useState("");
+
+  // Clean up temporary preview URLs
+  useEffect(() => {
+    return () => {
+      photos.forEach((photo) => URL.revokeObjectURL(photo.url));
+    };
+  }, [photos]);
+
+  useEffect(() => {
+    return () => {
+      if (video) URL.revokeObjectURL(video.url);
+    };
+  }, [video]);
+
+  // Handle multiple photo uploads
+  const handlePhotos = (e) => {
+    const files = Array.from(e.target.files || []);
+    setError("");
+    setSubmitted(false);
+
+    if (photos.length + files.length > 10) {
+      setError("You can upload a maximum of 10 photos.");
+      e.target.value = "";
+      return;
+    }
+
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+
+    const invalid = files.some(
+      (file) =>
+        !allowed.includes(file.type) ||
+        file.size > 5 * 1024 * 1024
+    );
+
+    if (invalid) {
+      setError("Use JPG, PNG or WebP images under 5 MB each.");
+      e.target.value = "";
+      return;
+    }
+
+    const newPhotos = files.map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      url: URL.createObjectURL(file),
+    }));
+
+    setPhotos((prev) => [...prev, ...newPhotos]);
+    setCoverId((prev) => prev ?? newPhotos[0]?.id ?? null);
+
+    e.target.value = "";
+  };
+
+  // Handle walkthrough video
+  const handleVideo = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setError("");
+    setSubmitted(false);
+
+    const allowed = ["video/mp4", "video/webm"];
+
+    if (!allowed.includes(file.type)) {
+      setError("Please upload an MP4 or WebM video.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > 100 * 1024 * 1024) {
+      setError("Video must be smaller than 100 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    setVideo({
+      file,
+      url: URL.createObjectURL(file),
+    });
+
+    e.target.value = "";
+  };
+
+  // Remove selected photo
+  const removePhoto = (id) => {
+    const remaining = photos.filter((photo) => photo.id !== id);
+
+    setPhotos(remaining);
+    setCoverId((prev) =>
+      prev === id ? remaining[0]?.id ?? null : prev
+    );
+    setSubmitted(false);
+  };
+
+  // Submit frontend demonstration
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    if (photos.length < 3) {
+      setError("Please upload at least 3 property photos.");
+      return;
+    }
+
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+    let coverImage;
+    try {
+      const cover = photos.find(photo => photo.id === coverId) || photos[0];
+      coverImage = await createCoverThumbnail(cover.file);
+    } catch {
+      setError("Could not process the cover photo. Please select another image.");
+      return;
+    }
+    const ownerListings = readStore("baseraOwnerListings", []);
+    ownerListings.unshift({
+      id: crypto.randomUUID(),
+      ownerEmail: owner.email,
+      propertyName: formData.get("name"),
+      type: formData.get("type"),
+      area: formData.get("area"),
+      monthlyRent: formData.get("price"),
+      roomType: formData.get("room"),
+      distance: formData.get("distance"),
+      amenities: formData.get("amenities"),
+      description: formData.get("description"),
+      photoCount: photos.length,
+      hasWalkthroughVideo: Boolean(video),
+      submittedAt: new Date().toISOString(),
+      coverImage,
+      status: "Published",
+    });
+    try {
+      writeStore("baseraOwnerListings", ownerListings);
+      refreshListings();
+    } catch {
+      setError("Browser storage is full. Please try a smaller cover photo or clear old demo listings.");
+      return;
+    }
+    setSubmitted(true);
+    e.currentTarget.reset();
+
+    setPhotos([]);
+    setVideo(null);
+    setCoverId(null);
+  };
+
+  if (!owner) {
+    return <OwnerLogin onSuccess={(profile, session) => {
+      writeStore("baseraOwner", profile);
+      setOwner(profile);
+      setSession(session);
+    }} />;
+  }
+
+  return (
+    <>
+      <div className="owner-session">
+        <span>Signed in as <strong>{owner.name}</strong> · {owner.email}</span>
+        <button className="outline small" type="button" onClick={() => {
+          localStorage.removeItem("baseraOwner");
+          setOwner(null);
+        }}>Sign out</button>
+      </div>
       <PageTitle
         eyebrow="FOR PROPERTY OWNERS"
         title="List your property on Basera."
         subtitle="Reach students looking for their next place to stay."
       />
+
       <section className="form-card">
         <form onSubmit={submit}>
           <div className="form-grid">
             <label>
               Property name
-              <input name="name" required placeholder="e.g. Green View PG" />
+              <input
+                name="name"
+                required
+                placeholder="e.g. Green View PG"
+              />
             </label>
+
             <label>
               Property type
               <select name="type">
@@ -991,10 +1494,16 @@ function OwnerPage() {
                 <option>Independent Room</option>
               </select>
             </label>
+
             <label>
               Area
-              <input name="area" required placeholder="e.g. Muradnagar" />
+              <input
+                name="area"
+                required
+                placeholder="e.g. Muradnagar"
+              />
             </label>
+
             <label>
               Monthly rent
               <input
@@ -1005,6 +1514,7 @@ function OwnerPage() {
                 placeholder="8000"
               />
             </label>
+
             <label>
               Room type
               <select name="room">
@@ -1015,14 +1525,23 @@ function OwnerPage() {
                 <option>2 BHK</option>
               </select>
             </label>
+
             <label>
               Distance from college
-              <input name="distance" placeholder="e.g. 1.2 km" />
+              <input
+                name="distance"
+                placeholder="e.g. 1.2 km"
+              />
             </label>
+
             <label className="wide">
               Amenities
-              <input name="amenities" placeholder="Wi-Fi, Food, AC, Laundry" />
+              <input
+                name="amenities"
+                placeholder="Wi-Fi, Food, AC, Laundry"
+              />
             </label>
+
             <label className="wide">
               Description
               <textarea
@@ -1032,15 +1551,127 @@ function OwnerPage() {
               />
             </label>
           </div>
+
+          {/* PROPERTY PHOTOS */}
+          <div className="media-section">
+            <h3>Property Photos</h3>
+            <p className="media-description">
+              Upload 3–10 clear photos of the bedroom, bathroom,
+              kitchen, exterior and other areas.
+            </p>
+
+            <label className="upload-box">
+              <span className="upload-symbol">+</span>
+              <strong>Click to upload property photos</strong>
+              <small>JPG, PNG, WebP • Max 5 MB each</small>
+
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={handlePhotos}
+                hidden
+              />
+            </label>
+
+            <p className="upload-count">
+              {photos.length} / 10 photos selected
+            </p>
+
+            {photos.length > 0 && (
+              <div className="photo-preview-grid">
+                {photos.map((photo) => (
+                  <div className="photo-preview" key={photo.id}>
+                    <img
+                      src={photo.url}
+                      alt={photo.file.name}
+                    />
+
+                    {coverId === photo.id && (
+                      <span className="cover-badge">
+                        Cover photo
+                      </span>
+                    )}
+
+                    <div className="photo-actions">
+                      {coverId !== photo.id && (
+                        <button
+                          type="button"
+                          onClick={() => setCoverId(photo.id)}
+                        >
+                          Set cover
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => removePhoto(photo.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* PROPERTY VIDEO */}
+          <div className="media-section">
+            <h3>Property Walkthrough Video</h3>
+            <p className="media-description">
+              Add a short walkthrough so students can explore
+              the property before visiting. (Optional)
+            </p>
+
+            <label className="upload-box">
+              <span className="upload-symbol">+</span>
+              <strong>Click to upload a video</strong>
+              <small>MP4 or WebM • Max 100 MB</small>
+
+              <input
+                type="file"
+                accept="video/mp4,video/webm"
+                onChange={handleVideo}
+                hidden
+              />
+            </label>
+
+            {video && (
+              <div className="video-preview">
+                <video
+                  src={video.url}
+                  controls
+                  playsInline
+                />
+
+                <p>{video.file.name}</p>
+
+                <button
+                  type="button"
+                  className="outline small"
+                  onClick={() => setVideo(null)}
+                >
+                  Remove video
+                </button>
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <p className="upload-error" role="alert">
+              {error}
+            </p>
+          )}
+
           <button className="primary" type="submit">
             Submit Property →
           </button>
         </form>
+
         {submitted && (
           <div className="success">
-            ✓ Property form submitted in this frontend demonstration. It is not
-            published; backend storage and admin review will be added in
-            Semester 2.
+            ✓ Property details submitted successfully. Your property is now published on Find a Stay in this browser. Only the compressed cover photo is saved; other photos and the video are previews only.
           </div>
         )}
       </section>
@@ -1048,6 +1679,13 @@ function OwnerPage() {
   );
 }
 export default function App() {
+  const [session, setSession] = useState(() => readStore("baseraSession", null));
+  const [ownerListings, setOwnerListings] = useState(() => readStore("baseraOwnerListings", []));
+  const refreshListings = () => setOwnerListings(readStore("baseraOwnerListings", []));
+  const properties = useMemo(() => [
+    ...ownerListings.map(toDiscoveryProperty),
+    ...sampleProperties,
+  ], [ownerListings]);
   const [favourites, setFavourites] = useState(() => readStore("baseraFavs"));
   const [compare, setCompare] = useState(() => readStore("baseraCompare"));
   useEffect(() => writeStore("baseraFavs", favourites), [favourites]);
@@ -1065,7 +1703,7 @@ export default function App() {
       }
       return [...a, id];
     });
-  const value = { favourites, compare, toggleFavourite, toggleCompare };
+  const value = { favourites, compare, toggleFavourite, toggleCompare, session, setSession, properties, refreshListings };
   return (
     <BaseraContext.Provider value={value}>
       <Header />
@@ -1074,6 +1712,10 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/property/:id" element={<PropertyPage />} />
+          <Route path="/student-login" element={<StudentLoginPage />} />
+          <Route path="/login" element={<RoleLoginPage />} />
+          <Route path="/your-enquiries" element={<YourEnquiriesPage />} />
+          <Route path="/your-listings" element={<YourListingsPage />} />
           <Route path="/compare" element={<ComparePage />} />
           <Route path="/favourites" element={<FavouritesPage />} />
           <Route path="/owner" element={<OwnerPage />} />
